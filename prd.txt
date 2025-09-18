@@ -1,0 +1,229 @@
+Got it — let’s start with the **PRD** for the “**Notebook LLM – Complete Multimodal Research Assistant**” project.  
+I’ll give you a **standalone, clean, and detailed Product Requirements Document** that we can then move to the system design and HLD in later steps.
+
+***
+
+# **Product Requirements Document (PRD)**  
+**Project Name:** Notebook LLM – Complete Multimodal Research Assistant  
+**Version:** 1.1.1 (MVP scope refined – migrated to plain JavaScript + JSDoc)  
+**Prepared By:** [Your Name / Team]  
+**Date:** August 2025  
+
+***
+
+## **1. Overview**
+
+Notebook LLM is a **production-ready multimodal Retrieval-Augmented Generation (RAG)** system designed to **ingest, parse, understand, and reason over** complex, heterogeneous documents containing **text, images, tables, charts, and code**.  
+It is inspired by **Google’s NotebookLM** but includes **enhanced multimodal processing, deeper document structure preservation, and enterprise-ready features** such as **real-time collaboration, RBAC, and integration capabilities**.
+
+**Primary Goal:**  
+Allow users to upload diverse documents, query them in natural language, and receive **fact-grounded answers** with **traceable citations** across all modalities.
+
+***
+
+## **2. Goals & Objectives**
+
+### 2.1 **Business Goals**
+- Reduce research and analysis time for complex, technical, multimedia-heavy documents.
+- Provide **accurate, grounded responses** with provenance to increase trust and adoption.
+- Enable enterprise-grade **security, access control, and collaboration**.
+
+### 2.2 **Objectives**
+- Support at least **10+ document formats**: PDF, DOCX, PPTX, HTML, CSV, XLSX, Markdown, Jupyter Notebooks (.ipynb), PNG/JPEG, and URLs.
+- Maintain **hierarchical structure** and **element relationships** between text, tables, and images.
+- Handle **cross-document, multimodal queries** with reasoning capability.
+- Implement **hybrid search (vector + keyword)** with **metadata filtering** and reranking.
+- Support **domain-specific embeddings** for better retrieval in technical fields.
+
+***
+
+## **3. Key Features (Full Vision)**
+
+### 3.1 **Document Ingestion & Parsing**
+- **Pipeline**:  
+  - **Unstructured.io** → Broad file-type coverage & auto-partitioning.  
+  - **Docling** → Layout-aware parsing, coordinate retention, table extraction, figure linking.  
+- Extracts:
+  - Text blocks
+  - Tables (with structural data)
+  - Images/charts (with captions & bounding boxes)
+  - Code blocks (with language tags and syntax highlighting capability)
+
+### 3.2 **Multimodal Understanding**
+- Vision models (e.g., GPT-4V, Claude Vision) for interpreting charts and images.
+- OCR fallback for text in images.
+- Code embeddings for technical snippets.
+- Table-to-text transformation for compatible vector search.
+
+### 3.3 **Retrieval & Reasoning**
+- **Hybrid retrieval** pipeline:
+  1. Metadata filter
+  2. Vector search (modality-specific embeddings)
+  3. Keyword search
+  4. Cross-encoder reranking
+- **Query decomposition** for complex multi-step questions.
+- Automatically decide when to invoke vision models or specialized table/code reasoning.
+
+### 3.4 **Summarization & Relationship Mapping**
+- Executive summaries across multiple documents with grounded citations.
+- Graph-based entity and concept mapping between related sections and files.
+
+### 3.5 **Enterprise & Collaboration**
+
+---
+
+## **4. MVP Scope (Phase 1 – Initial Implementation)**
+The first functional slice focuses on correctness & answer quality for a very small scale (single user, single-digit documents).
+
+### 4.1 In-Scope (MVP)
+1. Upload & parse: **PDF, DOCX, Markdown (.md), CSV, Excel (.xlsx), embedded PDF images**
+2. Lightweight Python parsing script (invoked from Node) – no separate service yet
+3. Extract elements: headings, text blocks, basic tables, Excel sheet rows (truncated), PDF images (file paths)
+4. Image handling: extract & later caption images (caption generation planned immediately after MVP ingestion)
+5. Store raw file in Azure Blob
+6. Return normalized element JSON to client
+7. Model strategy: **Gemini 1.5 Flash** (parsing assist & captions) + **Gemini 1.5 Pro** (reasoning / complex Q&A) – abstraction layer to allow swapping later
+8. Local development environment only (no auth, single user assumption)
+9. Chunking + embeddings + local **Qdrant** (single collection) – to be implemented right after ingestion baseline (Phase 1b)
+
+### 4.2 Deferred (Future Phases)
+| Feature | Deferred To | Rationale |
+|---------|-------------|-----------|
+| Hybrid retrieval (BM25 + vector + rerank) | Phase 2 | Reduce early complexity |
+| Table structure preservation (schema JSON) | Phase 2 | Start with textual form only |
+| True PDF table detection (Camelot/Docling) | Phase 2 | Needs additional libs & QA |
+| Knowledge graph / entity relations | Phase 3 | Requires evaluation & storage design |
+| Query decomposition & multi-hop planning | Phase 3 | Needs baseline metrics first |
+| Real-time collaboration & RBAC | Phase 4 | Out of scope for solo dev start |
+| Advanced summarization hierarchy | Phase 3 | After stable retrieval |
+| Graph DB integration (Neo4j/Memgraph) | Phase 3/4 | Adds infra overhead |
+| On-prem deployment packaging | Later | Cloud/student credits fine now |
+| Multi-tenant isolation | Later | Single user early stage |
+
+### 4.3 Explicit Non-Goals (MVP)
+- No production auth / RBAC
+- No cost or usage dashboards
+- No resilience to high concurrency (QPS target now 2)
+- No large-scale ingestion (> a few documents)
+
+### 4.4 MVP Success Criteria
+| Metric | Target |
+|--------|--------|
+| Supported formats parsed without crash | ≥95% of sample test files |
+| Image extraction from PDFs | ≥80% of embedded images exported |
+| Element JSON validity | 100% well-formed responses |
+| Answer quality (manual spot check) | Majority of answers cite correct extracted text |
+
+---
+
+## **5. Updated Architecture Decisions (ADR Summary)**
+| Area | Decision | Status | Notes |
+|------|----------|--------|-------|
+| Backend runtime | **Next.js (Node)** API routes | Locked | Simplicity, UI + API unified |
+| Language | Plain **JavaScript (ES2022) + JSDoc typedefs** (no TypeScript compile step) | Locked | Faster iteration; can reintroduce TS later if needed |
+| Parsing | **Single Python script (parser.py)** spawned by Node | Locked | Will evolve to FastAPI later |
+| Formats (initial) | PDF, DOCX, MD, CSV, XLSX, PDF Images | Locked | Covers primary mixed doc set |
+| Vision & reasoning models | Gemini 1.5 Flash (parse/caption) + Pro (reasoning) | Locked | Student pack usage; modular |
+| Vector store | Local **Qdrant** (planned) | Locked | Simplicity + control |
+| Embeddings | Gemini embeddings (initial) | Provisional | Abstraction layer to swap |
+| Table handling | Plain text (CSV-style) representation | Locked (MVP) | Structured JSON later |
+| Image captions | Deferred until caption endpoint added | Pending | Will populate image_caption chunks |
+| Query decomposition | Not in MVP | Pending | Add after baseline retrieval metrics |
+| Hybrid retrieval | Vector-only first | Locked (MVP) | Add BM25 + rerank Phase 2 |
+| Security | No sensitive data claim → minimal hardening | Locked (MVP) | Add auth/rbac before sharing |
+
+---
+
+## **6. Data Representation (Current Parser Output)**
+Each uploaded file returns:
+```
+{
+  doc_id: <uuid>,
+  elements: [
+    { type: heading|text|table|image, level?, text?, page?, format?, sheet?, path?, caption_guess? }
+  ]
+}
+```
+Notes:
+- Excel limited to first 500 rows per sheet (truncation marker inserted)
+- Images contain filesystem `path` + `caption_guess: null`
+- No coordinates / bounding boxes yet
+- PDF tables not detected structurally (line text only)
+
+Planned chunk metadata (post-chunking):
+```
+{
+  id, doc_id, content_type, text, page, sheet, section, token_count, orig_element_indices[]
+}
+```
+
+---
+
+## **7. User Stories**
+- Role-based access control (RBAC) with org/workspace isolation.
+- Document version control.
+- Query history with session replay capability.
+- Real-time collaboration (multiple users editing/researching in the same workspace).
+- Export results as **Markdown, HTML, CSV**, and via API/webhooks.
+
+***
+
+## **4. Non-Functional Requirements**
+
+| Category       | Requirement |
+|----------------|-------------|
+| **Performance** | P95  90% of answer tokens backed by source |
+| **Multimodal Retrieval Accuracy** | > 85% on internal benchmark |
+| **Adoption** | > 70% weekly active use in pilot orgs |
+| **Latency** | E2E < 6s for typical queries |
+| **Precision@k** | 20% improvement over vector-only baseline |
+
+***
+
+## **7. User Stories**
+
+### 7.1 **As a Research Analyst**  
+I want to upload a set of financial reports (PDFs, Excel sheets, slide decks) and ask,  
+*"Compare the quarterly revenue trend for each region"* so that I can prepare a summary with numbers and citations.
+
+### 7.2 **As a Developer**  
+I want to ingest API documentation (Markdown, code snippets, HTML pages) and ask,  
+*"Show me an example of authentication in Python and Java from these docs"* so I can quickly implement it.
+
+### 7.3 **As an Enterprise Security Officer**  
+I want every retrieved answer to include document provenance so that audits can verify data sources.
+
+***
+
+## **8. Open Questions (Revised)**
+Resolved (removed from list): initial vector store (local Qdrant), initial vision/reasoning model (Gemini Flash/Pro), domain (mixed general), deployment (cloud dev only).
+
+Remaining / New:
+1. Chunking policy specifics (target tokens vs heading boundaries vs semantic breaks)
+2. Embedding abstraction interface definition & version tagging format
+3. Image caption schema (plain text only vs structured JSON with {type:chart,...})
+4. Table enrichment strategy (stats, inferred data types) for Phase 2
+5. Reranking model selection (cross-encoder vs lightweight LLM) & latency budget
+6. Citation granularity: line-level vs aggregated chunk span
+7. Evaluation set & metrics for retrieval quality baseline
+8. Governance: prompt/version logging and cost tracking timeline
+9. File size limits & ingestion timeout thresholds (currently unspecified)
+10. Migration path to multi-user, auth, and RBAC (which phase exactly?)
+
+---
+
+## **9. Next Immediate Tasks (Engineering)**
+1. Implement chunker (merge adjacent text lines; produce ~500 token chunks with 50 token overlap)  
+2. Add embeddings + Qdrant integration (one collection: `documents`)  
+3. Implement image caption endpoint (Gemini Flash) + store captioned chunks (content_type=image_caption)  
+4. Add `/api/search` prototype (vector-only)  
+5. Add minimal UI to list parsed elements + test retrieval  
+6. Introduce config/abstraction for embedding provider  
+7. Add basic logging & error surface for parser warnings  
+
+---
+
+***
+
+✅ PRD updated (v1.1.1) to reflect current MVP decisions, JavaScript + JSDoc migration, and clarified scope.
+Further design artifacts to follow: System Design Document (SDD) & High-Level Architecture (HLD) once remaining open questions (chunking policy & caption schema) are finalized.

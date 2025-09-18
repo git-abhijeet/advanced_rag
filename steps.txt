@@ -1,0 +1,549 @@
+Notebook LLM – Multimodal Research Assistant
+Comprehensive End-to-End Implementation Step Plan (Serial + Baby Steps)
+Version: 2025-08-12
+Source Basis: PRD v1.1, HLD v1.0, SDD v08.1 Add qdrant-client9.1 After /api/upload returns elements, introduce optional query param ?ingest=true to trigger pipeline.
+✅ 9.2 Implement server-side pipeline: elements -> chunker -> embed -> upsert Qdrant.
+❌ 9.3 Return final response { doc_id, chunk_count, embedded: true }.
+✅ 9.4 Add ingestion duration metrics: chunk_time_ms, embed_time_ms, upsert_time_ms.
+✅ 9.5 Persist IR JSON (Phase 1B early) to local disk or blob path ir/<doc_id>.json.
+✅ 9.6 Add function loadIR(doc_id) retrieving persisted IR (for re-embedding reruns).
+✅ 9.7 Implement reembed endpoint /api/reembed?doc_id= (if embedding_version mismatch) (* optional early).
+✅ 9.8 [CHECK] End-to-end ingest of doc results in Qdrant vector count increase equal to chunk_count.
+✅ 9.9 Add guard: skip empty or <5 char chunks.
+✅ 9.10 Log memory usage after pipeline for observation.dency.
+❌ 8.2 Create qdrant client factory (host, port from env with defaults localhost:6333).
+❌ 8.3 On startup (lazy) ensure collection exists (name: documents) with appropriate vector size (obtain after first embedding call, else store config EMBEDDING_DIM env override).
+❌ 8.4 Collection schema payload fields doc_id (keyword), content_type, source_format, page (int), sheet (string), section (keyword), token_count (int), embedding_version.
+❌ 8.5 Implement upsertChunks(chunks, vectors) mapping chunk.id -> payload.
+❌ 8.6 Add searchVectors(queryVector, topK, filter?) helper.
+❌ 8.7 Add health check endpoint /api/health/vector returning status ok.
+❌ 8.8 [CHECK] After first ingestion, verify points count >0 via Qdrant REST GET /collections/documents/points/count.
+❌ 8.9 Implement optional workspaceId filter placeholder (later used) currently fixed single value defaultWorkspace.
+❌ 8.10 Add index suggestions (payload indexes) if needed (future for large scale) (*).nd:
+[PHx] = Phase bucket (1A ingestion, 1B retrieval core, 1C quality, 2A auth/tenancy, 2B hybrid retrieval, 2C collaboration, 3 RAG answers, 4 graph/summaries)
+(*) = Optional / nice-to-have step (can defer)
+[CHECK] = Explicit verification point
+✅ = COMPLETED
+❌ = NOT IMPLEMENTED
+
+==================================================
+PROJECT STATUS SUMMARY (Updated: September 2025)
+==================================================
+✅ COMPLETED PHASES:
+- Phase 1A: Document ingestion pipeline (upload API, parser service with Docling, file processing)
+- Phase 1B: Core retrieval system (chunking, embeddings with Gemini, Qdrant vector DB, search API)
+- Basic UI: Upload page with drag-drop, response display
+
+❌ REMAINING PHASES (NOT IMPLEMENTED):
+- Phase 1C: Image captioning, table summarization, evaluation harness
+- Phase 2A: Authentication & multi-tenancy (NextAuth, Prisma, RBAC)
+- Phase 2B: Hybrid retrieval (lexical search + fusion)
+- Phase 2C: Real-time collaboration (WebSockets)
+- Phase 3: RAG answer synthesis (reasoning API with citations)
+- Phase 4: Graph & summarization layer
+- All advanced features: resilience, performance, security, observability, testing, deployment
+
+KEY ARCHITECTURAL CHANGES MADE:
+- Parser: Using Docling instead of manual PyMuPDF/python-docx parsing
+- Architecture: FastAPI service instead of subprocess spawning
+- UI: Custom upload page instead of basic Next.js template
+- Embeddings: Gemini integration completed
+- Vector DB: Qdrant fully integrated
+
+==================================================
+
+==================================================
+0. META & PROJECT BOOTSTRAP
+==================================================
+0.1 Create repo and initialize git.
+✅ 0.2 Add README.md with project summary + roadmap bullets.
+✅ 0.3 Add PRD, HLD, SDD documents (already present) – ensure versions embedded.
+❌ 0.4 Create CHANGELOG.md (*).
+✅ 0.5 Configure .gitignore (Node, Python, env, cache, qdrant data, .venv, .DS_Store).
+❌ 0.6 Add MIT or chosen LICENSE (* if open sourcing later).
+❌ 0.7 Create ADR folder (docs/adr) with numbered markdown for decisions (backfill existing ADR snapshot from HLD).
+❌ 0.8 Define repository structure baseline (src/app, parser.py, docs/ etc.).
+✅ 0.9 Install core Node dependencies (Next.js; using plain JavaScript, no TypeScript compile step) – confirm lockfile.
+✅ 0.10 Create requirements.txt with Python libs (PyMuPDF, python-docx, openpyxl, pandas (if needed), Pillow, uuid, tqdm (*), pypdf2 (*) ).
+❌ 0.11 Add task list to step.txt (this file) and commit.
+❌ 0.12 Establish branch naming convention: feature/<short>, chore/<short>, fix/<short>.
+✅ 0.13 Set up Prettier + ESLint (eslint.config.mjs present) – add formatting script.
+❌ 0.14 Add basic GitHub Actions CI stub (*): lint + sample parser run (removed type-check after JS migration).
+✅ 0.15 Define environment variable strategy (.env.local not committed).
+
+==================================================
+1. LOCAL ENVIRONMENT SETUP
+==================================================
+1.1 Install Node LTS (verify via node -v).
+✅ 1.2 Install Python 3.11+ (verify python --version).
+❌ 1.3 Create Python virtual environment (python -m venv .venv) and activate.
+❌ 1.4 pip install -r requirements.txt.
+❌ 1.5 Create dev container config (* if using VS Code devcontainers) with Node + Python + Qdrant.
+❌ 1.6 Pull and run Qdrant Docker (docker run -p 6333:6333 -p 6334:6334 qdrant/qdrant:latest) (Phase 1B prereq, can delay until then).
+❌ 1.7 Verify Qdrant health endpoint (curl http://localhost:6333/healthz) once started.
+✅ 1.8 Add npm scripts: dev, build, lint (removed type-check after JS migration).
+❌ 1.9 Add script to spawn parser for sample file test.
+✅ 1.10 [CHECK] Run Next.js dev server locally (npm run dev) ensures no runtime errors and ESLint passes.
+
+==================================================
+2. BASE UTILS & SHARED LIB (JS)
+==================================================
+2.1 Create src/lib/irTypes.js with JSDoc typedefs for IR elements (mirroring parser output).
+✅ 2.2 Create src/lib/utils/logger.js simple console wrapper with levels.
+✅ 2.3 Add src/lib/utils/uuid.js (thin helper or directly use crypto.randomUUID()).
+✅ 2.4 Define Embedding provider placeholder (Phase 1B) src/lib/embeddings/interface.js using JSDoc @typedef for EmbeddingProvider.
+✅ 2.5 Define config loader (src/lib/config.js) reading env vars with defaults.
+✅ 2.6 Add error helper createError.js (createError(name,message,meta) for consistent API responses).
+✅ 2.7 [CHECK] ESLint passes + basic runtime smoke test (no TS type-check step).
+
+==================================================
+3. INGESTION – UPLOAD API [PH1A]
+==================================================
+3.1 Design request/response schema for POST /api/upload.
+✅ 3.2 Implement form-data handling (Next.js route handlers already support File via request.formData()).
+✅ 3.3 Enforce max file size limit (set constant e.g. 30MB) – reject else 413.
+✅ 3.4 Normalize filename (strip path, unsafe chars).
+✅ 3.5 Generate doc_id (uuid v4) at upload.
+✅ 3.6 Persist raw file: (MVP local filesystem placeholder) then abstract for Azure Blob (store under raw/<doc_id>/filename). (* actual Azure integration can be deferred until credentials ready).
+✅ 3.7 Write temp path for parser consumption.
+✅ 3.8 Spawn Python parser subprocess with arguments: --input <tempPath> --doc-id <doc_id>.
+✅ 3.9 Capture stdout; parse JSON; handle stderr warnings.
+✅ 3.10 On parser error (non-zero exit) return 500 with diagnostic code.
+✅ 3.11 Return JSON { doc_id, elements, warnings? } to client.
+✅ 3.12 Log ingestion duration (ms).
+✅ 3.13 Add basic client page to test upload (drag/drop or simple form) show raw JSON.
+✅ 3.14 [CHECK] Upload sample PDF, DOCX, MD, CSV, XLSX each returns well-formed JSON.
+✅ 3.15 [CHECK] At least one PDF with images produces image elements with paths.
+✅ 3.16 Add extension whitelist and reject unsupported types.
+❌ 3.17 Add mime sniff fallback for incorrect extensions (*).
+✅ 3.18 Add instrumentation placeholder (correlation id generation).
+
+==================================================
+4. PYTHON PARSER SCRIPT HARDENING [PH1A]
+==================================================
+4.1 Implement argument parsing (argparse) with --input, --doc-id.
+❌ 4.2 Validate file exists and size <= limit.
+❌ 4.3 Branch parsing logic by extension (pdf, docx, md, csv, xlsx, else error).
+❌ 4.4 PDF: Use PyMuPDF to extract text blocks; identify headings heuristically (font size, bold) initial fallback: lines starting with #? Provide simple heuristic doc.
+❌ 4.5 Extract page-wise images (save as PNG temp files) assign incremental index.
+❌ 4.6 DOCX: Use python-docx iterate paragraphs; heading level via style.name startswith Heading.
+❌ 4.7 Markdown: Parse lines; treat #, ##, ### as headings; other lines aggregated into paragraphs.
+❌ 4.8 CSV: Read entire file; convert to text string (limit rows maybe 1000) mark format csv.
+❌ 4.9 XLSX: Iterate sheets; for each sheet accumulate first 500 rows to CSV-like string; add sheet metadata.
+❌ 4.10 Table elements: store text as CSV string; set type=table.
+❌ 4.11 Image elements: {type:image, page?, path, caption_guess:null}.
+❌ 4.12 Add ir_version field at top-level (e.g. 1.0.0) for future evolution.
+❌ 4.13 Collect warnings list for truncated sheets, row limits, missing fonts.
+❌ 4.14 Output JSON to stdout with no trailing prints.
+❌ 4.15 Ensure deterministic ordering by original reading sequence.
+❌ 4.16 Add basic unit test script (*).
+❌ 4.17 [CHECK] Manual run python parser.py --input sample.pdf prints expected JSON.
+❌ 4.18 Add simple profiling timer around each modality extraction for logging.
+❌ 4.19 Detect code blocks in Markdown (fenced ``` with optional language) -> elements type=code, language field.
+❌ 4.20 (Future) Extend DOCX parsing to detect code style or monospace runs -> aggregate as code element.
+❌ 4.21 Add optional --detect-code flag (default on) to control code extraction.
+❌ 4.22 Normalize code element text (preserve indentation, strip trailing spaces) and capture language (fallback 'plaintext').
+❌ 4.23 [CHECK] Sample MD with JS + Python blocks returns code elements with language tags.
+
+==================================================
+5. INTERMEDIATE REPRESENTATION (IR) CONTRACT [PH1A]
+==================================================
+5.1 Document IR schema in docs/ir_schema.md.
+❌ 5.2 Add JSON Schema file schema/ir_v1.json (* for validation later).
+❌ 5.3 Implement optional validation step in Node side (ajv) (*).
+❌ 5.4 Add field element.index sequential index in parser output for tracing.
+❌ 5.5 [CHECK] Validate one sample file against schema (if added).
+
+==================================================
+6. CHUNKING IMPLEMENTATION [PH1B]
+==================================================
+6.1 Define Chunk interface (id, doc_id, text, content_type, page?, sheet?, token_estimate, orig_element_indices[], section_path?, embedding_version?).
+✅ 6.2 Implement naive token estimation char_count/4.
+✅ 6.3 Decide constants: TARGET_TOKENS=500, MAX_TOKENS=600, OVERLAP_TOKENS=50.
+✅ 6.4 Build chunker function chunkElements(elements: IR[], options?).
+✅ 6.5 Maintain current section_path from heading hierarchy (e.g. H1 > H2 > H3 joined by ">").
+✅ 6.6 Flush logic: if buffer token_estimate + next element > MAX_TOKENS -> finalize chunk; start new with overlap (copy last N chars representing 50 tokens approximation char_count=50*4=200 chars).
+✅ 6.7 Tables: always flush buffer first; add standalone chunk (content_type=table).
+✅ 6.8 Images (pre-caption): skip embedding for now or create empty placeholder? Decision: skip or mark as requires_caption.
+✅ 6.9 Add parameter includeImages=false default.
+✅ 6.10 Add tests with synthetic elements ensuring boundaries and overlaps correct.
+✅ 6.11 [CHECK] Chunk count for sample doc within expected range (size/500 tokens heuristically).
+✅ 6.12 Compute stats (avg tokens, max tokens) log for QA.
+✅ 6.13 Expose internal API /api/chunk (dev only) returning chunks for a given doc upload result (client passes elements JSON).
+✅ 6.14 Gate dev endpoint behind NODE_ENV check.
+✅ 6.15 [CHECK] Manual inspect first and last chunk content boundary.
+
+==================================================
+7. EMBEDDING ABSTRACTION & PROVIDER [PH1B]
+==================================================
+7.1 Create interface EmbeddingProvider { embedTexts(texts:string[]):Promise<number[][]>; model():string }.
+✅ 7.2 Implement GeminiEmbeddingProvider using Google API (env GCP_API_KEY or GEMINI_API_KEY).
+✅ 7.3 Add exponential backoff (3 retries) for transient 429/5xx.
+✅ 7.4 Add batch splitting (MAX_BATCH=32) for provider limits.
+✅ 7.5 Add hashing cache (content hash -> vector) in-memory (Map) (* for dev only).
+✅ 7.6 Tag embedding_version = provider:gemini-embed-v1:YYYYMMDD.
+✅ 7.7 Implement simple rate limiter (token bucket) (* optional early).
+✅ 7.8 Add env EMBEDDING_MODEL default gemini-embed-v1.
+✅ 7.9 [CHECK] Embed sample text array returns expected dimension (log length).
+✅ 7.10 Add dry-run mode (if no API key) returns zero vectors for offline dev.
+✅ 7.11 Add code-aware embedding pathway: introduce secondary provider (e.g., huggingface/codebert or OpenAI text-embedding-3-large) behind EmbeddingProvider factory.
+✅ 7.12 Decide routing rule: if chunk.content_type == 'code' OR section_path indicates code docs -> use CODE_EMBEDDING_MODEL else default.
+✅ 7.13 Tag embedding_version including modality e.g. gemini-embed-v1|codebert-v1.
+✅ 7.14 [CHECK] Mixed text+code batch correctly splits to respective providers (log counts).
+
+==================================================
+8. QDRANT INTEGRATION [PH1B]
+==================================================
+8.1 Add qdrant-client npm dependency.
+✅ 8.2 Create qdrant client factory (host, port from env with defaults localhost:6333).
+✅ 8.3 On startup (lazy) ensure collection exists (name: documents) with appropriate vector size (obtain after first embedding call, else store config EMBEDDING_DIM env override).
+✅ 8.4 Collection schema payload fields doc_id (keyword), content_type, source_format, page (int), sheet (string), section (keyword), token_count (int), embedding_version.
+✅ 8.5 Implement upsertChunks(chunks, vectors) mapping chunk.id -> payload.
+✅ 8.6 Add searchVectors(queryVector, topK, filter?) helper.
+✅ 8.7 Add health check endpoint /api/health/vector returning status ok.
+✅ 8.8 [CHECK] After first ingestion, verify points count >0 via Qdrant REST GET /collections/documents/points/count.
+✅ 8.9 Implement optional workspaceId filter placeholder (later used) currently fixed single value defaultWorkspace.
+✅ 8.10 Add index suggestions (payload indexes) if needed (future for large scale) (*).
+
+==================================================
+9. INGESTION PIPELINE COMPOSITION [PH1B]
+==================================================
+9.1 After /api/upload returns elements, introduce optional query param ?ingest=true to trigger pipeline.
+✅ 9.2 Implement server-side pipeline: elements -> chunker -> embed -> upsert Qdrant.
+✅ 9.3 Return final response { doc_id, chunk_count, embedded: true }.
+✅ 9.4 Add ingestion duration metrics: chunk_time_ms, embed_time_ms, upsert_time_ms.
+✅ 9.5 Persist IR JSON (Phase 1B early) to local disk or blob path ir/<doc_id>.json.
+✅ 9.6 Add function loadIR(doc_id) retrieving persisted IR (for re-embedding reruns).
+✅ 9.7 Implement reembed endpoint /api/reembed?doc_id= (if embedding_version mismatch) (* optional early).
+✅ 9.8 [CHECK] End-to-end ingest of doc results in Qdrant vector count increase equal to chunk_count.
+✅ 9.9 Add guard: skip empty or <5 char chunks.
+✅ 9.10 Log memory usage after pipeline for observation.
+
+==================================================
+10. SEARCH ENDPOINT (VECTOR ONLY) [PH1B]
+==================================================
+10.1 Implement POST /api/search { query:string, k?:number, docIds?:string[] }.
+✅ 10.2 Validate query non-empty; k default 8.
+✅ 10.3 Embed query (single call) -> vector.
+✅ 10.4 Perform Qdrant search (oversample factor 3) retrieving k*3 points.
+✅ 10.5 Sort by score (distance to similarity conversion if needed) and slice top k.
+✅ 10.6 Return { query, results:[{chunk_id, doc_id, score, preview, section?}] } preview=first 200 chars.
+✅ 10.7 Add optional content_type filters.
+✅ 10.8 [CHECK] Query returns non-empty results for known phrase.
+✅ 10.9 Add simple UI search box calling API and listing previews.
+✅ 10.10 Measure round-trip latency; log retrieval_latency_ms.
+✅ 10.11 Add empty result handling (return results:[] status 200).
+✅ 10.12 Add query length guard (max 500 chars) to prevent abuse.
+
+==================================================
+11. IMAGE CAPTIONING & TABLE SUMMARY [PH1C]
+==================================================
+11.1 Introduce caption endpoint /api/caption { doc_id }.
+❌ 11.2 Load IR JSON; filter image elements with caption_guess null.
+❌ 11.3 Batch (N=4) send to Gemini Flash multi-modal (pass image bytes) request caption simple form.
+❌ 11.4 Write back caption text; persist updated IR JSON (version bump?).
+❌ 11.5 Convert each caption into standalone chunk (content_type=image_caption) embed + upsert.
+❌ 11.6 For tables: implement summarizeTables option /api/summarize { doc_id, strategy:"short" } using LLM prompting.
+❌ 11.7 Table summary chunks flagged content_type=table_summary.
+❌ 11.8 [CHECK] After captioning, additional vectors present for image captions.
+❌ 11.9 Add safety for provider errors (skip with warning array).
+❌ 11.10 Log cost estimates (#tokens) if provider returns usage (* later).
+❌ 11.11 (Optional) Extract basic chart semantics at ingestion (if model available) storing preliminary caption_guess_detail JSON (type: chart/table?).
+
+==================================================
+12. EVALUATION HARNESS (RETRIEVAL) [PH1C]
+==================================================
+12.1 Create eval/ directory with sample queries JSON {query, expected_substrings[]}.
+❌ 12.2 Write script eval/retrieval_eval.ts running each query -> search -> compute precision@k & substring hit rate.
+❌ 12.3 Add npm script eval:retrieval.
+❌ 12.4 [CHECK] Baseline metrics computed and stored in eval/results/<date>.json.
+❌ 12.5 Track metric trend in README or METRICS.md.
+❌ 12.6 Add multimodal eval set: include queries referencing images (expect caption substrings) and tables (expect numeric pattern substrings).
+❌ 12.7 Add code retrieval eval subset (queries asking for function/class examples) verifying language match.
+❌ 12.8 Add metric image_caption_hit_rate, table_row_hit_rate, code_snippet_hit_rate.
+❌ 12.9 [CHECK] Multimodal metrics generated without harness errors.
+
+==================================================
+13. LOGGING & OBSERVABILITY ENHANCEMENTS [PH1C]
+==================================================
+❌ 13.1 Add request correlation id middleware (x-request-id) attach to logs.
+❌ 13.2 Switch logger to structured JSON lines.
+❌ 13.3 Add basic counters (embedding_calls_total) in memory.
+❌ 13.4 Export /api/metrics (Prometheus style) (* optional now).
+❌ 13.5 [CHECK] Logs show pipeline stage durations with correlation id.
+
+==================================================
+14. AUTHENTICATION & RBAC INTRODUCTION [PH2A]
+==================================================
+❌ 14.1 Choose database (Postgres via Prisma) add dependency.
+❌ 14.2 Initialize Prisma schema with User, Workspace, WorkspaceMember, Document metadata table, Session (NextAuth) tables.
+❌ 14.3 Run prisma migrate dev.
+❌ 14.4 Install NextAuth.js.
+❌ 14.5 Configure auth providers (GitHub/Google) env placeholders.
+❌ 14.6 Create /api/auth/[...nextauth].ts config.
+❌ 14.7 Implement session retrieval helper getServerAuthSession().
+❌ 14.8 Add role enum {OWNER,ADMIN,EDITOR,VIEWER}.
+❌ 14.9 Create middleware to enforce authenticated routes for ingestion/search.
+❌ 14.10 Extend Document table with doc_id (uuid), workspaceId, filename, createdAt.
+❌ 14.11 On upload: require workspaceId param or default; create row in Document table.
+❌ 14.12 Add membership caching (in-memory Map keyed by userId-workspaceId) ttl 60s.
+❌ 14.13 Implement requireRole util with minRole logic.
+❌ 14.14 Update search to filter by workspaceId (mandatory) from session context.
+❌ 14.15 Add route /api/workspaces (create, list) limited to authenticated users.
+❌ 14.16 Add route /api/workspaces/:id/invite (OWNER/ADMIN) stub (email field) (* maybe later fully implement).
+❌ 14.17 [CHECK] Unauthorized request to /api/upload returns 401 after enabling auth.
+❌ 14.18 [CHECK] Member with VIEWER cannot upload (403) but can search.
+❌ 14.19 Add test seeds for one workspace and roles.
+
+==================================================
+15. MULTI-TENANCY VECTOR & STORAGE ADAPTATION [PH2A]
+==================================================
+❌ 15.1 Add workspaceId to chunk payload when upserting to Qdrant.
+❌ 15.2 Update collection or re-create with proper payload indexes (workspaceId as filterable).
+❌ 15.3 Namespace blob storage paths raw/<workspaceId>/<doc_id>/.
+❌ 15.4 Namespace IR JSON paths ir/<workspaceId>/<doc_id>.json.
+❌ 15.5 Ensure search queries always include filter workspaceId=... (server-side enforced; ignore client mismatch attempts).
+❌ 15.6 Add test to verify cross-tenant leak attempt returns 0 results.
+❌ 15.7 Add admin utility to reindex one workspace (re-embed) (*).
+❌ 15.8 [CHECK] Two workspaces each ingest docs; search in A never returns B items.
+
+==================================================
+16. HYBRID RETRIEVAL (LEXICAL + VECTOR + FUSION) [PH2B]
+==================================================
+❌ 16.1 Introduce lexical index choice: MiniSearch (JS) for small scale.
+❌ 16.2 Maintain per-workspace lexical index in memory (workspaceId -> MiniSearch instance).
+❌ 16.3 During ingestion chunk pipeline also add chunk text to lexical index.
+❌ 16.4 Implement lexicalSearch(query,k_lex=30).
+❌ 16.5 Implement vectorSearch(query,k_vec=40).
+❌ 16.6 Fuse with Reciprocal Rank Fusion (RRF) score(doc)=Σ 1/(k+rank_i) k constant=60.
+❌ 16.7 Parameterize oversample factors via config.
+❌ 16.8 Add debug flag ?debug=1 returning fused vs individual ranks.
+❌ 16.9 Add rerank placeholder stage (pass-through) returning fused order (pre-cross encoder).
+❌ 16.10 Expose /api/search now supporting mode=hybrid|vector.
+❌ 16.11 [CHECK] Compare recall improvements on eval harness referenced queries.
+❌ 16.12 Persist lexical index snapshot to disk (* optional) for warm restarts.
+❌ 16.13 Add metrics: lexical_latency_ms, fusion_latency_ms.
+
+==================================================
+17. CROSS-ENCODER RERANKING (PLANNED STUB) [PH2B]
+==================================================
+❌ 17.1 Decide model (bge-reranker-large) and hosting approach (local sentence-transformers via Python service or Node binding).
+❌ 17.2 Implement reranker interface Reranker.rerank(query, docs[]).
+❌ 17.3 Add environment toggle ENABLE_RERANK.
+❌ 17.4 Batch rerank fused top N (k_fuse maybe 50) produce final k_final (8).
+❌ 17.5 Add latency logging for rerank.
+❌ 17.6 [CHECK] Rerank improves MRR on eval dataset (manual record).
+❌ 17.7 Add fallback if rerank errors -> skip gracefully.
+
+==================================================
+18. COLLABORATION (WEBSOCKET) FOUNDATIONS [PH2C]
+==================================================
+❌ 18.1 Choose WS implementation (Next.js built-in route or separate Node server).
+❌ 18.2 Create /api/socket route upgrading to WebSocket.
+❌ 18.3 Authenticate connection using session cookie.
+❌ 18.4 Maintain in-memory presence map {workspaceId: {userId: status}}.
+❌ 18.5 Broadcast join/leave presence events.
+❌ 18.6 Implement simple chat message broadcast within workspace.
+❌ 18.7 Rate limit messages per user (simple token bucket) to prevent spam.
+❌ 18.8 Add heartbeat/ping to detect stale clients.
+❌ 18.9 [CHECK] Two browsers show presence changes real-time.
+❌ 18.10 Plan CRDT integration placeholder for future shared doc objects.
+
+==================================================
+19. RAG ANSWER SYNTHESIS (INITIAL) [PH3]
+==================================================
+❌ 19.1 Implement /api/answer { query, workspaceId, k? }.
+❌ 19.2 Internally call search (vector or hybrid) gather top k_final chunks.
+❌ 19.3 Construct prompt with instructions + chunk citations (#1, #2 ... include chunk_id).
+❌ 19.4 Call reasoning model (Gemini Pro) to generate answer.
+❌ 19.5 Parse response; attach citations mapping to chunk ids.
+❌ 19.6 Return { answer, citations:[{chunk_id, snippet}], model, latency_ms }.
+❌ 19.7 Add answer length guard (max tokens request).
+❌ 19.8 Log tokens usage if provider returns usage metadata.
+❌ 19.9 Add fallback: if no chunks above threshold score -> respond with clarification needed message.
+❌ 19.10 [CHECK] Manual query yields answer referencing correct chunk text.
+❌ 19.11 Store query log (QueryLog table) with selected chunk ids.
+❌ 19.12 Integrate optional vision reasoning at query time: if results contain image_caption AND user query includes visual intent keywords ("chart", "figure", "image", "diagram"), call vision model with original image (load via path) plus query to extract structured insights (JSON) merged into prompt context.
+❌ 19.13 Add guardrail layer: implement answer verification pass (lightweight model) to cross-check each citation appears verbatim in cited chunk; flag hallucination risk if mismatch > threshold.
+❌ 19.14 Add refusal policy: if no supporting chunks or verification fails severely -> respond with clarification instead of speculative answer.
+❌ 19.15 Add optional answer style parameter (concise|detailed|bullet) controlling prompt formatting.
+❌ 19.16 [CHECK] Vision-augmented query referencing a chart returns additional numeric insight lines cited.
+
+==================================================
+20. GRAPH & SUMMARIZATION LAYER [PH4]
+==================================================
+❌ 20.1 Implement entity extraction script (LLM) over chunks -> provisional entities list.
+❌ 20.2 Normalize and merge entities (case-insensitive) store in Entities table (if added) (* optional may require DB migration).
+❌ 20.3 Build relationships (co-occurrence or LLM association) store edges.
+❌ 20.4 Provide /api/graph/entities?workspaceId endpoint returning nodes/edges.
+❌ 20.5 Implement hierarchical doc summaries: per section -> per document -> cross-document.
+❌ 20.6 Summaries stored with summary_level enum {section,document,workspace}.
+❌ 20.7 Add summary regeneration endpoint triggered by doc update.
+❌ 20.8 [CHECK] Workspace-level summary contains references to multiple documents.
+❌ 20.9 Ensure summaries preserve citations: maintain mapping summary_sentence -> source chunk ids; include citations array in API response.
+❌ 20.10 Add evaluation script for citation coverage: percentage of summary sentences with ≥1 citation.
+❌ 20.11 [CHECK] Summary API returns citations for >90% sentences (target adjustable).
+
+==================================================
+21. RESILIENCE & ASYNC PIPELINE EVOLUTION
+==================================================
+21.1 Introduce Redis or BullMQ queue for ingestion tasks.
+❌ 21.2 Change /api/upload to enqueue parse+chunk+embed job; return 202 + job id.
+❌ 21.3 Worker process (separate script) consumes queue -> executes pipeline.
+❌ 21.4 Add /api/jobs/:id status endpoint.
+❌ 21.5 On failure, retry configurable (max 3) with exponential backoff.
+❌ 21.6 Persist job logs to disk or DB table JobLog.
+❌ 21.7 [CHECK] Large doc ingestion does not block main API responsiveness.
+
+==================================================
+22. PERFORMANCE OPTIMIZATIONS
+==================================================
+❌ 22.1 Add embedding batching aggregator (collect requests for 20ms then batch) for concurrent loads.
+❌ 22.2 Implement content hash persistence (hash->vector) across restarts (store JSON file or DB table EmbeddingCache).
+❌ 22.3 Add caching layer for recent search query embeddings (LRU 100 entries).
+❌ 22.4 Precompute chunk bigram sets for lexical scoring improvements (* advanced).
+❌ 22.5 Implement duplicate detection: skip embedding identical chunk text from different docs? (Probably keep separate; optional dedupe index) (*).
+❌ 22.6 Benchmark retrieval latency (record median/P95 across 50 queries) store in METRICS.md.
+
+==================================================
+23. SECURITY HARDENING
+==================================================
+❌ 23.1 Enforce HTTPS in production deployment config.
+❌ 23.2 Add rate limiting per IP/user (express-rate-limit or custom) for search & answer.
+❌ 23.3 Sanitize all user-supplied filenames; reject path traversal sequences.
+❌ 23.4 Scan uploads for disallowed mime types.
+❌ 23.5 Add size/timeouts for parser subprocess (kill if > configured seconds).
+❌ 23.6 Use prepared statements / ORM for DB to avoid injection.
+❌ 23.7 Add CSP headers on pages.
+❌ 23.8 Add secret rotation checklist in docs/SECURITY.md.
+❌ 23.9 [CHECK] Pen-test style attempt to fetch other workspace doc fails.
+
+==================================================
+24. OBSERVABILITY ADVANCEMENTS
+==================================================
+❌ 24.1 Integrate structured logger (Pino or Winston) with JSON output.
+❌ 24.2 Add OpenTelemetry SDK for Node capturing traces for endpoints.
+❌ 24.3 Instrument parser invocation as child span (pass trace context env to Python) (* advanced).
+❌ 24.4 Expose Prometheus metrics endpoint (auth protected) with ingestion_time_ms histogram.
+❌ 24.5 Setup dashboards (Grafana) (* external – document steps only).
+❌ 24.6 Add alert conditions (latency P95 > X, error_rate > Y%).
+❌ 24.7 [CHECK] Trace shows end-to-end search with spans for embed + vector search.
+
+==================================================
+25. TESTING STRATEGY
+==================================================
+❌ 25.1 Unit tests: chunker logic edge cases (empty file, only tables, only headings).
+❌ 25.2 Integration tests: upload + pipeline -> search result presence.
+❌ 25.3 Auth tests: route access by role matrix.
+❌ 25.4 Multi-tenancy leakage test.
+❌ 25.5 Rerank quality test comparing baseline ranking order.
+❌ 25.6 Answer generation citation presence test.
+❌ 25.7 Performance regression script (measure average ingest time) gate in CI (* optional at scale).
+❌ 25.8 Add coverage reporting (nyc / jest --coverage).
+❌ 25.9 [CHECK] CI pipeline green on PR with tests running.
+
+==================================================
+26. DATA MANAGEMENT & MIGRATIONS
+==================================================
+❌ 26.1 Introduce migration versioning for IR (ir_version field) bump when structure changes.
+❌ 26.2 Add script to reprocess IR v1 to v2 (e.g., new field section_path).
+❌ 26.3 Add DB migrations for new tables (QueryLog, Summary, Entity, Edge) as features land.
+❌ 26.4 Document backward compatibility policy in docs/versioning.md.
+❌ 26.5 [CHECK] Mixed IR versions do not break ingestion pipeline (skip unknown fields gracefully).
+
+==================================================
+27. COST & USAGE MONITORING (LATER)
+==================================================
+❌ 27.1 Track embedding_calls, tokens_in, tokens_out per workspace.
+❌ 27.2 Store daily aggregates in WorkspaceUsage table.
+❌ 27.3 Add /api/usage summary endpoint (OWNER only).
+❌ 27.4 Add soft quotas per workspace (warn at 80%).
+❌ 27.5 [CHECK] Usage increments after answer queries.
+
+==================================================
+28. DEPLOYMENT PIPELINE
+==================================================
+❌ 28.1 Containerize Node app (Dockerfile multi-stage) + Python dependencies.
+❌ 28.2 Containerize optional worker process.
+❌ 28.3 Compose file (docker-compose.yml) including Qdrant + Postgres + App.
+❌ 28.4 Add environment variable templates (.env.example) with explanations.
+❌ 28.5 Configure CI to build and push image on main branch push.
+❌ 28.6 Add CD (GitHub Actions -> deployment target) (* if hosting chosen).
+❌ 28.7 Run smoke test script post-deploy (/api/health, /api/health/vector).
+❌ 28.8 [CHECK] Production deployment accessible, ingestion works end-to-end.
+
+==================================================
+29. DOCUMENTATION REFINEMENT
+==================================================
+❌ 29.1 Update README with quick start (docker & local manual instructions).
+❌ 29.2 Add docs/architecture_overview.png diagram (* generate from ASCII or draw.io).
+❌ 29.3 Add API reference docs (OpenAPI spec for REST endpoints) (* incremental).
+❌ 29.4 Add troubleshooting section (common parser errors, Qdrant not running, embedding key missing).
+❌ 29.5 Add FAQ for stakeholders.
+❌ 29.6 Maintain METRICS.md with evolving retrieval stats.
+❌ 29.7 [CHECK] New developer can follow README to ingest and search within 15 minutes.
+
+==================================================
+30. ROADMAP GOVERNANCE & CLEANUP
+==================================================
+❌ 30.1 Periodically prune obsolete TODOs in code.
+❌ 30.2 Update ADRs when architectural pivot decisions occur (e.g., switch to Docling).
+❌ 30.3 Add quarterly roadmap section to README (#Roadmap Q4 2025 etc.).
+❌ 30.4 Archive deprecated endpoints / mark with @deprecated and removal date.
+❌ 30.5 Perform dependency audit (npm audit, pip list outdated) monthly.
+❌ 30.6 [CHECK] All high severity vulnerabilities addressed within SLA.
+
+==================================================
+31. FUTURE ENHANCEMENTS PLACEHOLDER (BEYOND CURRENT PLAN)
+==================================================
+❌ 31.1 Add semantic diffing for document re-ingestion (only re-embed changed sections).
+❌ 31.2 Introduce offline embedding fallback (local model) to reduce API cost.
+❌ 31.3 Add adaptive chunking: empirical recall-based dynamic threshold tuning.
+❌ 31.4 Deploy vector sharding or multi-collection per workspace at scale threshold.
+❌ 31.5 Implement automated evaluation pipeline nightly with synthetic Q/A generation.
+❌ 31.6 Add personal knowledge base import (Git repos, wikis) connectors.
+❌ 31.7 Provide plugin API for external summarizers or domain-specific processors.
+
+==================================================
+32. ADVANCED QUERY DECOMPOSITION (MULTI-STEP REASONING) [PH3]
+==================================================
+❌ 32.1 Implement query classifier to detect complex / multi-part queries (regex + heuristic length + conjunctions).
+❌ 32.2 If complex, split using LLM into sub-queries (maintain order + dependency notes).
+❌ 32.3 Execute each sub-query retrieval separately; gather union of top contexts.
+❌ 32.4 Optionally synthesize intermediate sub-answers (store) before final synthesis prompt citing all contexts.
+❌ 32.5 Maintain trace object {subqueries: [...], contexts_per_subquery: counts} in answer response (debug flag).
+❌ 32.6 Add evaluation comparing decomposition vs single-pass for complex benchmark queries (precision@k, answer correctness manual tag).
+❌ 32.7 [CHECK] Decomposed query path latency within acceptable multiplier (<2.5x single) and improved recall on test set.
+
+==================================================
+33. RELATIONSHIP MAP VISUALIZATION (UI) [PH4]
+==================================================
+❌ 33.1 Add frontend component GraphView consuming /api/graph/entities endpoint.
+❌ 33.2 Implement force-directed layout (D3 or vis-network) with node types (entity, document).
+❌ 33.3 Provide filters (entity type, frequency threshold, workspaceId implicit).
+❌ 33.4 Add click-to-expand: selecting entity shows supporting chunk excerpts with citations.
+❌ 33.5 Add export button (PNG / JSON graph data) (* optional).
+❌ 33.6 Accessibility pass: ensure color contrast & keyboard navigation.
+❌ 33.7 [CHECK] Graph renders for workspace with entities > N and interactions function without errors.
+
+==================================================
+APPENDIX A – QUICK START DEV FLOW (REFERENCE)
+==================================================
+✅ A1. Start Qdrant container.
+✅ A2. Run npm run dev.
+✅ A3. Upload sample doc -> ensure JSON elements.
+✅ A4. Re-upload with ?ingest=true -> vectors created.
+✅ A5. Call POST /api/search query="sample" -> see results.
+
+==================================================
+APPENDIX B – CRITICAL PATH (MVP FAST TRACK) 
+==================================================
+✅ B1. Upload API + parser
+✅ B2. Chunker
+✅ B3. Embeddings + Qdrant
+✅ B4. /api/search
+❌ B5. Captioning
+❌ B6. Evaluation script
+
+==================================================
+END OF STEP PLAN
